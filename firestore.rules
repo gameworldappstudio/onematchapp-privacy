@@ -1,0 +1,212 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(uid) {
+      return signedIn() && request.auth.uid == uid;
+    }
+
+    function isAdminUser() {
+      return signedIn() && exists(/databases/$(database)/documents/Admins/$(request.auth.uid));
+    }
+
+    // 顯示名稱：規則層只檢查長度與型別；字元集由 App 端驗證（避免 Console 對 \u 正則不相容）
+    function validDisplayName(name) {
+      return name is string
+        && name.size() > 0
+        && name.size() <= 16;
+    }
+
+    function validDateKey(dateKey) {
+      return dateKey is string
+        && dateKey.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$');
+    }
+
+    function validGameType(value) {
+      return value is string && value in ['B', 'Y', 'P', 'D', 'S', 'O'];
+    }
+
+    // 房間地區：更新時不可改動（舊資料無 region 時，不允許擅自改成 TW；可維持無欄位或設為 HK）
+    function matchRegionUnchanged() {
+      return !resource.data.keys().hasAll(['region'])
+        ? (!request.resource.data.keys().hasAll(['region']) || request.resource.data.region == 'HK')
+        : (request.resource.data.region == resource.data.region);
+    }
+
+    // DisplayNames 的 nameKey：規則層只檢查長度（字元集由 App 正規化）
+    function validNameKey(key) {
+      return key is string
+        && key.size() > 0
+        && key.size() <= 48;
+    }
+
+    match /Users/{uid} {
+      allow read: if isOwner(uid);
+      allow create, update: if isOwner(uid)
+        && request.resource.data.uid == uid
+        && validDisplayName(request.resource.data.displayName)
+        && request.resource.data.powerLevel is int
+        && request.resource.data.win is int
+        && request.resource.data.draw is int
+        && request.resource.data.loss is int
+        && request.resource.data.roomCount is int
+        && request.resource.data.roomCount >= 0
+        && request.resource.data.roomCount <= 2
+        && request.resource.data.intro is string
+        && request.resource.data.intro.size() <= 120
+        && validDateKey(request.resource.data.lastResetDate);
+      allow delete: if false;
+    }
+
+    match /DisplayNames/{nameKey} {
+      allow get: if signedIn();
+      allow list: if false;
+      allow create, update: if signedIn()
+        && request.resource.data.uid == request.auth.uid
+        && validDisplayName(request.resource.data.displayName)
+        && validNameKey(nameKey);
+      allow delete: if signedIn() && resource.data.uid == request.auth.uid;
+    }
+
+    match /Admins/{uid} {
+      allow get: if signedIn() && request.auth.uid == uid;
+      allow list: if false;
+      allow create, update, delete: if false;
+    }
+
+    match /Memberships/{uid} {
+      allow read: if signedIn();
+      allow create, update: if signedIn()
+        && request.auth.uid == uid
+        && request.resource.data.uid == uid
+        && request.resource.data.removeAds is bool
+        && (
+          request.resource.data.vipExpireAt == null
+          || request.resource.data.vipExpireAt is string
+        );
+      allow delete: if false;
+    }
+
+    match /Matches/{matchId} {
+      allow read: if signedIn();
+      allow create: if signedIn()
+        && request.resource.data.hostId == request.auth.uid
+        && request.resource.data.hostName is string
+        && request.resource.data.hostName.size() > 0
+        && request.resource.data.hostName.size() <= 16
+        && request.resource.data.region is string
+        && request.resource.data.region in ['HK', 'TW']
+        && request.resource.data.roomName is string
+        && request.resource.data.roomName.size() > 0
+        && request.resource.data.roomName.size() <= 30
+        && request.resource.data.locationName is string
+        && request.resource.data.locationName.size() > 0
+        && request.resource.data.locationName.size() <= 50
+        && request.resource.data.venueRules is string
+        && request.resource.data.venueRules.size() <= 120
+        && validGameType(request.resource.data.gameType)
+        && request.resource.data.maxPlayers is int
+        && request.resource.data.maxPlayers >= 2
+        && request.resource.data.maxPlayers <= 128
+        && request.resource.data.durationHours is int
+        && request.resource.data.durationHours >= 1
+        && request.resource.data.durationHours <= 24
+        && request.resource.data.currentPlayers is int
+        && request.resource.data.currentPlayers == 1
+        && request.resource.data.participantIds is list
+        && request.resource.data.participantIds.size() == 1
+        && request.resource.data.participantIds[0] == request.auth.uid
+        && request.resource.data.bannedUserIds is list
+        && request.resource.data.status is string
+        && request.resource.data.status in ['等待對手中', '已配對', '已完成', '已取消']
+        && request.resource.data.startTime is timestamp
+        && request.resource.data.endTime is timestamp
+        && request.resource.data.expireAt is timestamp;
+      allow update: if signedIn()
+        && (
+          request.auth.uid == resource.data.hostId
+          || request.auth.uid in resource.data.participantIds
+          || request.auth.uid in request.resource.data.participantIds
+          || isAdminUser()
+        )
+        && request.resource.data.hostId == resource.data.hostId
+        && request.resource.data.hostName is string
+        && request.resource.data.hostName.size() > 0
+        && request.resource.data.hostName.size() <= 16
+        && request.resource.data.roomName is string
+        && request.resource.data.roomName.size() > 0
+        && request.resource.data.roomName.size() <= 30
+        && request.resource.data.locationName is string
+        && request.resource.data.locationName.size() <= 50
+        && request.resource.data.venueRules is string
+        && request.resource.data.venueRules.size() <= 120
+        && validGameType(request.resource.data.gameType)
+        && request.resource.data.maxPlayers is int
+        && request.resource.data.maxPlayers >= 2
+        && request.resource.data.maxPlayers <= 64
+        && request.resource.data.currentPlayers is int
+        && request.resource.data.currentPlayers >= 1
+        && request.resource.data.currentPlayers <= request.resource.data.maxPlayers
+        && request.resource.data.participantIds is list
+        && request.resource.data.participantIds.size() >= 1
+        && request.resource.data.participantIds.size() <= request.resource.data.maxPlayers
+        && request.resource.data.bannedUserIds is list
+        && request.resource.data.status is string
+        && request.resource.data.status in ['等待對手中', '已配對', '已完成', '已取消']
+        && matchRegionUnchanged();
+      allow delete: if signedIn()
+        && (
+          resource.data.hostId == request.auth.uid
+          || isAdminUser()
+        );
+
+      match /BattleInvites/{inviteId} {
+        allow read: if signedIn();
+        allow create: if signedIn()
+          && request.resource.data.fromUserId == request.auth.uid
+          && request.resource.data.toUserId is string
+          && request.resource.data.mode in ['BO1', 'BO3', 'BO5']
+          && request.resource.data.status == 'pending';
+        allow update: if signedIn()
+          && (request.auth.uid == resource.data.fromUserId || request.auth.uid == resource.data.toUserId)
+          && request.resource.data.fromUserId == resource.data.fromUserId
+          && request.resource.data.toUserId == resource.data.toUserId
+          && request.resource.data.mode == resource.data.mode
+          && request.resource.data.createdAt == resource.data.createdAt
+          && resource.data.status == 'pending'
+          && request.resource.data.status in ['accepted', 'declined', 'cancelled'];
+        allow delete: if false;
+      }
+
+      match /Battles/{battleId} {
+        allow read: if signedIn();
+        allow create: if signedIn()
+          && request.resource.data.participantIds is list
+          && request.resource.data.participantIds.size() == 2
+          && request.auth.uid in request.resource.data.participantIds;
+        allow update: if signedIn()
+          && resource.data.participantIds is list
+          && request.auth.uid in resource.data.participantIds
+          && request.resource.data.participantIds == resource.data.participantIds
+          && request.resource.data.playerAId == resource.data.playerAId
+          && request.resource.data.playerBId == resource.data.playerBId
+          && request.resource.data.createdAt == resource.data.createdAt
+          && request.resource.data.status in ['active', 'completed', 'completed_forced'];
+        allow delete: if false;
+      }
+
+      match /Tournament/{docId} {
+        allow read: if signedIn();
+        allow create, update: if signedIn()
+          && (
+            get(/databases/$(database)/documents/Matches/$(matchId)).data.hostId == request.auth.uid
+            || isAdminUser()
+          );
+        allow delete: if false;
+      }
+    }
+  }
+}

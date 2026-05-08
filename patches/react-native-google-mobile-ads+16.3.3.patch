@@ -1,0 +1,38 @@
+diff --git a/node_modules/react-native-google-mobile-ads/android/build.gradle b/node_modules/react-native-google-mobile-ads/android/build.gradle
+index 1111111..2222222 100644
+--- a/node_modules/react-native-google-mobile-ads/android/build.gradle
++++ b/node_modules/react-native-google-mobile-ads/android/build.gradle
+@@ -43,12 +43,12 @@ def jsonTargetSdk = packageJson['sdkVersions']['android']['targetSdk']
+ def jsonCompileSdk = packageJson['sdkVersions']['android']['compileSdk']
+ def jsonBuildTools = packageJson['sdkVersions']['android']['buildTools']
+ def isNewArchitectureEnabled() {
+     return project.hasProperty("newArchEnabled") && project.newArchEnabled == "true"
+ }
+ 
+-if (isNewArchitectureEnabled()) {
+-    apply plugin: "com.facebook.react"
+-}
++// Codegen (NativeAppModuleSpec, etc.) must run for ReactNativeAppModule even when New Arch is off.
++// Applying the React Gradle plugin only under newArch broke release builds with newArchEnabled=false.
++apply plugin: "com.facebook.react"
+ 
+ project.ext {
+   set('react-native', [
+@@ -110,15 +110,15 @@ def appJSONGoogleMobileAdsOptimizeAdLoadingBool = true
+     buildConfigField "boolean", "IS_NEW_ARCHITECTURE_ENABLED", isNewArchitectureEnabled().toString()
+ 
+     sourceSets {
+       main {
+         if (isNewArchitectureEnabled()) {
+           java.srcDirs += ['src/newarch']
+-        } else {
+-          java.srcDirs += ['src/oldarch']
+         }
++        // With RN 0.81+, TurboModule specs are generated under build/generated/source/codegen/java.
++        // src/oldarch duplicates those types and breaks compile when the React plugin runs codegen.
+       }
+     }
+   }
+   lintOptions {
+     disable 'GradleCompatible'
+     abortOnError false
